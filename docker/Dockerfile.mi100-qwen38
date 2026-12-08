@@ -4,17 +4,22 @@
 #
 # Reproduces the environment this branch was developed and evaluated in (an Apptainer image from
 # ~/mi100_rocm.def plus the steps in ~/mi100_rocm_additional_commands.txt), with the fixes found on the way:
-#   * ROCm 10.3 TheRock tarball in /opt/rocm: compiler and headers for building vLLM's HIP extensions, amd-smi.
-#   * PyTorch / torchvision / Triton / ROCm SDK as TheRock multi-arch wheels for gfx908, pinned to the exact
-#     builds used here. torch pins triton==3.8.0+git3f6e4113.rocm10.1.0a20260822 itself.
-#   * vLLM from the fork, release tag mi100-qwen38-v1.0.1 on branch mi100-qwen38 (gfx908 kernels, PP fixes,
+#   * Stable ROCm 10.1.0 (stable.repo.amd.com): TheRock tarball in /opt/rocm (compiler and headers for building
+#     vLLM's HIP extensions, amd-smi) and PyTorch 2.15.0 / torchvision / Triton / ROCm SDK wheels for gfx908, pinned.
+#     torch pins triton==3.9.0+git0a6e13e6.rocm10.1.0 itself. Validated 2026-12-08 against the nightly stack used
+#     before (EVALUATION.md). Stable 10.2.0 is not usable: copies from driver-owned pinned host memory fail there
+#     (CPU KV offload).
+#   * vLLM from the fork, release tag mi100-qwen38-v1.0.2 on branch mi100-qwen38 (gfx908 kernels, PP fixes,
 #     ERR-1/2/3/9/14 fixes, MI100-tuned W4A16 MoE configs, CPU KV offload fixes ERR-15/16: driver-owned exact-size pinned buffers, per-copy offload memcpy on ROCm),
 #     editable install. Evaluated release: tag mi100-qwen38-v1.0 (EVALUATION.md verdict 2026-11-22); v1.0.1 adds
-#     review fixes (offload copy-error check, skinny-GEMM size guard, PCIe collectives off under DBO), re-validated.
+#     review fixes (offload copy-error check, skinny-GEMM size guard, PCIe collectives off under DBO), re-validated;
+#     v1.0.2 adds the TunableOp results for the stable ROCm 10.1.0 stack.
 #   * PyTorch TunableOp results for the dense GEMMs (docker/tunableop-mi100-qwen38-tp2pp4/ in the fork; valid only for
 #     the pinned torch/HIP/hipBLASLt/rocBLAS builds below), used by the tp2pp4 recipes: +5-7% prefill.
 #   * vLLM's Rust frontend (vllm-rs) built too; it is only used with VLLM_USE_RUST_FRONTEND=1 (off by default).
 #   * amdsmi Python bindings wired to the venv's own libamd_smi (one HIP/ROCm runtime per process).
+#   * TORCH_DIST_USE_NCCL2=0: torch 2.15.0's default RCCL process group (ProcessGroupNCCL2) creates a communicator
+#     per process group at start-up, ~2.3 GiB per GPU (17% of the KV cache, and offload no longer fits at 0.94).
 #   * Runtime: /opt/rocm kept OFF LD_LIBRARY_PATH (else Triton refuses to mix two ROCm runtimes), Inductor
 #     persistent reductions off, hipcc pointed at the venv's device bitcode (TileLang), AITER off (CDNA3+ only).
 #
@@ -45,20 +50,21 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
 # ---------------------------------------------------------------------------------------------- versions
 ARG GPU_ARCH=gfx908
-# ROCm tarball the extensions are compiled against (same as mi100_rocm.def).
-ARG ROCM_TARBALL_URL=https://nightly.repo.amd.com/rocm/core/tarball/therock-dist-linux-gfx908-10.3.0a20261031.tar.gz
+# ROCm tarball the extensions are compiled against (stable release, same ROCm version as the wheels).
+ARG ROCM_TARBALL_URL=https://stable.repo.amd.com/rocm/core/tarball/therock-dist-linux-gfx908-10.1.0.tar.gz
 # ROCm Validation Suite (optional diagnostics, as in mi100_rocm.def). 0 skips it.
 ARG INSTALL_RVS=0
 ARG RVS_TARBALL_URL=https://stable.repo.amd.com/rocm/extras/rvs/tarball/amdrocm10-rvs-1.6.131-844-Linux.tar.gz
-# TheRock wheels. These exact builds are what everything here was validated with; newer nightlies are untested.
-ARG TORCH_INDEX_URL=https://rocm.nightlies.amd.com/whl-multi-arch/
-ARG TORCH_VERSION=2.15.0a0+rocm10.1.0a20260822
-ARG TORCHVISION_VERSION=0.30.0a0+rocm10.1.0a20260822
-ARG ROCM_WHEELS_VERSION=10.1.0a20260822
+# TheRock wheels from AMD's stable index. These exact builds are what everything here was validated with
+# (the TunableOp results are only valid for them). The stable index has no torchvision 0.30; 0.29.2 is AMD's pairing.
+ARG TORCH_INDEX_URL=https://stable.repo.amd.com/rocm/whl-next/
+ARG TORCH_VERSION=2.15.0+rocm10.1.0
+ARG TORCHVISION_VERSION=0.29.2+rocm10.1.0
+ARG ROCM_WHEELS_VERSION=10.1.0
 # vLLM source: our fork, pinned to the evaluated release tag. VLLM_REF can be any branch, tag or commit
 # (e.g. mi100-qwen38 for the branch head, which is not necessarily validated).
 ARG VLLM_REPO=https://github.com/ekatralis/vllm.git
-ARG VLLM_REF=mi100-qwen38-v1.0.1
+ARG VLLM_REF=mi100-qwen38-v1.0.2
 # 1 = build the Rust frontend (vllm-rs) and fail the build if it does not compile; 0 = skip it.
 ARG BUILD_RUST_FRONTEND=1
 # Parallel compile jobs for the HIP extensions (each takes several GB of RAM).
@@ -106,7 +112,7 @@ ENV ROCM_PATH=/opt/rocm \
 RUN set -eu; \
     python3 -m venv /opt/venv; \
     pip install --upgrade pip; \
-    pip install --pre --index-url "${TORCH_INDEX_URL}" \
+    pip install --index-url "${TORCH_INDEX_URL}" \
         "torch[device-${GPU_ARCH}]==${TORCH_VERSION}" \
         "torchvision[device-${GPU_ARCH}]==${TORCHVISION_VERSION}" \
         "rocm[libraries,device-${GPU_ARCH}]==${ROCM_WHEELS_VERSION}"; \
@@ -396,7 +402,9 @@ RUN set -eu; \
 # ---------------------------------------------------------------------------------------------- runtime environment
 # LD_LIBRARY_PATH must not contain /opt/rocm: PyTorch, Triton, RCCL and amdsmi all use the venv's ROCm 10.1 runtime,
 # and a second libamdhip64 from /opt/rocm makes Triton refuse to start ("refusing to mix ROCm installations").
+# TORCH_DIST_USE_NCCL2=0: legacy ProcessGroupNCCL, which creates RCCL communicators only for groups that are used.
 ENV LD_LIBRARY_PATH= \
+    TORCH_DIST_USE_NCCL2=0 \
     TORCHINDUCTOR_PERSISTENT_REDUCTIONS=0 \
     HIPCC_COMPILE_FLAGS_APPEND=--rocm-device-lib-path=/opt/venv/lib/python3.12/site-packages/_rocm_sdk_core/lib/llvm/amdgcn/bitcode \
     VLLM_ROCM_USE_AITER=0 \
@@ -409,8 +417,8 @@ import importlib.metadata as m
 import pathlib
 import vllm
 root = pathlib.Path(vllm.__file__).parent
-assert m.version("triton") == "3.8.0+git3f6e4113.rocm10.1.0a20260822", m.version("triton")
-assert m.version("torch") == "2.15.0a0+rocm10.1.0a20260822", m.version("torch")
+assert m.version("triton") == "3.9.0+git0a6e13e6.rocm10.1.0", m.version("triton")
+assert m.version("torch") == "2.15.0+rocm10.1.0", m.version("torch")
 assert "qwen4_exp_amd_ple_ngram_ids" in (root / "config/compilation.py").read_text(), "ERR-1 fix missing"
 spec = (root / "config/speculative.py").read_text()
 assert "_yarn_cache_positions" in spec, "upstream YaRN draft rope handling missing (ERR-2/3)"
@@ -428,6 +436,8 @@ tun = sorted((root.parent / "docker/tunableop-mi100-qwen38-tp2pp4").glob("tunabl
 assert len(tun) == 8, f"TunableOp results missing ({len(tun)} files)"
 torch_ver = m.version("torch").split("a0")[0].split("+")[0]
 assert f"Validator,PT_VERSION,{torch_ver}" in tun[0].read_text(), "TunableOp results were tuned on another torch"
+# rocBLAS/hipBLASLt builds of the stable 10.1.0 wheels; torch ignores results tuned on other builds (default GEMMs).
+assert "Validator,ROCBLAS_VERSION,5.7.0.39d8d603" in tun[0].read_text(), "TunableOp results were tuned on another ROCm"
 for so in ("_C.abi3.so", "_rocm_C.abi3.so", "_moe_C_stable_libtorch.abi3.so"):
     assert (root / so).is_file(), so
 print("vllm", vllm.__version__, "| torch", m.version("torch"), "| triton", m.version("triton"),
