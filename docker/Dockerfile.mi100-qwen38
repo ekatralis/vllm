@@ -429,7 +429,7 @@ assert (root / "model_executor/layers/fused_moe/wna16_gemv.py").is_file(), "MI10
 assert (root / "models/qwen4_exp/amd/model.py").is_file(), "Qwen4Exp AMD port missing"
 moe_cfg = root / "model_executor/layers/fused_moe/configs/E=256,N=640,device_name=AMD_Instinct_MI100,dtype=int4_w4a16.json"
 assert "waves_per_eu" in moe_cfg.read_text(), "MI100 W4A16 MoE config (dea112bfdd) missing"
-assert "max_worker_kv_bytes_per_block" in (root / "v1/kv_cache_interface.py").read_text(), "ERR-14 offload fix missing"
+assert "kv_cache_config.pipeline_stages" in (root / "distributed/kv_transfer/kv_connector/v1/offloading/config.py").read_text(), "ERR-14 offload fix missing"
 assert "check_runtime_headroom" in (root / "v1/kv_offload/cpu/rocm_host_memory.py").read_text(), "ERR-15 offload fix missing"
 assert "VLLM_ROCM_KV_OFFLOAD_BATCH_MEMCPY" in (root.parent / "csrc/cache_kernels.cu").read_text(), "ERR-16 offload fix missing"
 tun = sorted((root.parent / "docker/tunableop-mi100-qwen38-tp2pp4").glob("tunableop_results*.csv"))
