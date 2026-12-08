@@ -10,7 +10,7 @@ import torch
 
 from vllm import _custom_ops as ops
 from vllm.platforms import current_platform
-from vllm.platforms.rocm import get_cdna_version
+from vllm.platforms.rocm import _GCN_ARCH, get_cdna_version
 from vllm.triton_utils import HAS_TRITON, tl, triton
 
 _LOGITS_WORKSPACE_BYTES = 128 * 1024 * 1024
@@ -1084,6 +1084,10 @@ def qsa_sparse_paged_attention(
         # tl.dot with fewer than 16 rows is slow on CDNA3/4; pad the head group.
         block_m = max(block_m, 16)
     small_profile_limit = 8 if block_m <= 8 else 4
+    if not is_fp8 and "gfx908" in _GCN_ARCH:
+        # Triton miscompiles bf16 tl.dot with M in {4, 8} and K = 16 on gfx908
+        # (MI100). Padded heads are masked on load and store.
+        block_m = max(block_m, 16)
 
     if cdna_bf16 and base_programs >= 32:
         # Narrow tiles, one warp, and enough splits for about 2048 programs.
