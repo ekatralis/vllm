@@ -9,11 +9,12 @@
 #     torch pins triton==3.9.0+git0a6e13e6.rocm10.1.0 itself. Validated 2026-12-08 against the nightly stack used
 #     before (EVALUATION.md). Stable 10.2.0 is not usable: copies from driver-owned pinned host memory fail there
 #     (CPU KV offload).
-#   * vLLM from the fork, release tag mi100-qwen38-v1.0.2 on branch mi100-qwen38 (gfx908 kernels, PP fixes,
+#   * vLLM from the fork, release tag v0.35.0+mi100opt.v1.1.0 on branch mi100-qwen38-v0.35 (vLLM v0.35.0 + gfx908 kernels, PP fixes,
 #     ERR-1/2/3/9/14 fixes, MI100-tuned W4A16 MoE configs, CPU KV offload fixes ERR-15/16: driver-owned exact-size pinned buffers, per-copy offload memcpy on ROCm),
 #     editable install. Evaluated release: tag mi100-qwen38-v1.0 (EVALUATION.md verdict 2026-11-22); v1.0.1 adds
 #     review fixes (offload copy-error check, skinny-GEMM size guard, PCIe collectives off under DBO), re-validated;
-#     v1.0.2 adds the TunableOp results for the stable ROCm 10.1.0 stack.
+#     v1.0.2 adds the TunableOp results for the stable ROCm 10.1.0 stack. v1.1.0 is the same patch set rebased on
+#     vLLM v0.35.0 (config A re-evaluated 2026-12-09/11, no regressions); v1.0.x stays on branch mi100-qwen38.
 #   * PyTorch TunableOp results for the dense GEMMs (docker/tunableop-mi100-qwen38-tp2pp4/ in the fork; valid only for
 #     the pinned torch/HIP/hipBLASLt/rocBLAS builds below), used by the tp2pp4 recipes: +5-7% prefill.
 #   * vLLM's Rust frontend (vllm-rs) built too; it is only used with VLLM_USE_RUST_FRONTEND=1 (off by default).
@@ -62,9 +63,9 @@ ARG TORCH_VERSION=2.15.0+rocm10.1.0
 ARG TORCHVISION_VERSION=0.29.2+rocm10.1.0
 ARG ROCM_WHEELS_VERSION=10.1.0
 # vLLM source: our fork, pinned to the evaluated release tag. VLLM_REF can be any branch, tag or commit
-# (e.g. mi100-qwen38 for the branch head, which is not necessarily validated).
+# (e.g. mi100-qwen38-v0.35 for the branch head, which is not necessarily validated).
 ARG VLLM_REPO=https://github.com/ekatralis/vllm.git
-ARG VLLM_REF=mi100-qwen38-v1.0.2
+ARG VLLM_REF=v0.35.0+mi100opt.v1.1.0
 # 1 = build the Rust frontend (vllm-rs) and fail the build if it does not compile; 0 = skip it.
 ARG BUILD_RUST_FRONTEND=1
 # Parallel compile jobs for the HIP extensions (each takes several GB of RAM).
